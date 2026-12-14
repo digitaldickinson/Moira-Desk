@@ -4,8 +4,9 @@
 /cuez-capture.js
 /token_sniff.js
 
-# Local project notes.
+# Local project notes and demo data scripts.
 /docs/
+/demos/
 
 # Credentials, environment files and local tooling state.
 .env
