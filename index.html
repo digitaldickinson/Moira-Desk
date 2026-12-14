@@ -3228,8 +3228,7 @@
                     // The line stays put: students drag stories across it, so each crossing is one story's decision.
                     return `<tr class="bg-red-50 border-y-4 border-red-200 shadow-inner" data-story-id="${id}" data-testid="below-the-line">
                         <td class="px-4 py-3 text-center text-red-400 w-10 bg-red-100"><i class="fa-solid fa-arrow-down"></i></td>
-                        <td colspan="9" class="px-4 py-3"><span class="text-sm font-black tracking-widest uppercase text-red-900">Below the line: reserves</span>
-                        <span class="ml-3 text-xs font-normal text-red-400 normal-case tracking-normal">Not timed and not sent to Cuez. Drag stories across the line either way; the first reserve is the next best.</span></td>
+                        <td colspan="9" class="px-4 py-3"><span class="text-sm font-black tracking-widest uppercase text-red-900">Below the line</span></td>
                     </tr>`;
                 }
                 const story = state.storiesMap[id];
@@ -3346,7 +3345,7 @@
             return order.map((id, idx) => {
                 if (id === 'marker-line') {
                     isBelowLine = true;
-                    return `<div class="bg-red-600 text-white text-xs font-black uppercase tracking-widest px-4 py-2 rounded-xl flex items-center gap-2"><i class="fa-solid fa-arrow-down"></i> Below the line: reserves</div>`;
+                    return `<div class="bg-red-600 text-white text-xs font-black uppercase tracking-widest px-4 py-2 rounded-xl flex items-center gap-2"><i class="fa-solid fa-arrow-down"></i> Below the line</div>`;
                 }
                 const story = state.storiesMap[id];
                 if (!story) return '';

@@ -436,7 +436,7 @@ function renderReview() {
   const { trt } = bulletinStats(n);
   const shown = new Set();
   const items = (Array.isArray(n.order) ? n.order : []).map((id) => {
-    if (id === 'marker-line') { below = true; return '<div class="review-eop">Below the line: reserves</div>'; }
+    if (id === 'marker-line') { below = true; return '<div class="review-eop">Below the line</div>'; }
     const s = byId[id];
     if (!s) return '';
     if (s.type === 'segment') return `<div class="review-seg">${esc(s.slug)}${s.duration ? ` · ${dur(s.duration)}` : ''}</div>`;
