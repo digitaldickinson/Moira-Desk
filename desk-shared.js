@@ -551,10 +551,197 @@ function reportModel(n) {
   };
 }
 
-function reportSection(n, withScripts) {
+// ── Running order journey ──────────────────────────────────────────────
+// How the running order moved from conference to TX, from the event log
+// (rundown_journey): one event per decision, each carrying the order straight
+// after it, so knock-on shifts are drawn without being logged. TX is when the
+// report is generated. n.events: an array (TV), null (social: no section) or
+// undefined (history unavailable).
+const JOURNEY_COLOURS = ['#257de0', '#f47230', '#00b894', '#f2a600', '#ee7fac', '#6a4ce2'];  // validated categorical order; the rest grey
+const JOURNEY_GREY = { deliberate: '#8a919c', knock: '#c3c8d0' };
+const JOURNEY_LABELS = { entered: 'Entered from conference', added: 'Added after conference', moved: 'Moved', held: 'Held below the line',
+  recalled: 'Recalled above the line', dropped: 'Dropped', retimed: 'Retimed' };
+const DELIBERATE = new Set(['added', 'moved', 'held', 'recalled', 'dropped']);
+const placeText = (zone, pos) => zone === 'above' ? `${pos}` : zone === 'below' ? `Reserve ${pos}` : zone === 'dropped' ? 'Dropped' : '';
+
+function journeyModel(n, generated = new Date()) {
+  if (n.events === null) return null;
+  const events = (Array.isArray(n.events) ? n.events : []).slice().sort((a, b) => a.id - b.id);
+  if (!events.length) return { empty: true };
+  const t0 = Date.parse(events[0].created_at);
+  const tx = Math.max(generated.getTime(), Date.parse(events.at(-1).created_at), t0 + 60000);
+  const stories = new Map();
+  const story = (id, slug) => {
+    if (!stories.has(id)) stories.set(id, { id, slug: slug || '', track: [], late: false, deliberate: false, drops: [], firstDeliberate: Infinity });
+    const s = stories.get(id); if (slug) s.slug = slug; return s;
+  };
+  const slugs = {}; for (const e of events) slugs[e.story_id] = e.story_slug;
+  for (const s of n.stories || []) if (!slugs[s.id]) slugs[s.id] = s.slug;
+  let dropRows = 0;
+  const rows = [];
+  for (const e of events) {
+    const t = Date.parse(e.created_at);
+    const s = story(e.story_id, e.story_slug);
+    if (e.event_type === 'added') s.late = true;
+    if (DELIBERATE.has(e.event_type)) { s.deliberate = true; s.firstDeliberate = Math.min(s.firstDeliberate, e.id); }
+    // Every story's place straight after this event.
+    const after = e.order_after || {};
+    for (const zone of ['above', 'below']) (after[zone] || []).forEach((id, i) => {
+      const k = story(id, slugs[id]), last = k.track.at(-1);
+      if (!last || last.zone !== zone || last.pos !== i + 1) k.track.push({ t, zone, pos: i + 1 });
+    });
+    if (e.event_type === 'dropped') {
+      const row = ++dropRows;
+      s.track.push({ t, zone: 'dropped', pos: row });
+      s.drops.push({ t, row, reason: e.reason || '' });
+    }
+    const prevDur = e.event_type === 'retimed' ? [...rows].reverse().find((r) => r.e.story_id === e.story_id && r.e.duration_secs != null)?.e.duration_secs : null;
+    rows.push({ e, time: shortTime(e.created_at), slug: e.story_slug, label: e.event_type === 'recalled' && e.from_zone === 'dropped' ? 'Restored after a drop' : JOURNEY_LABELS[e.event_type] || e.event_type,
+      change: e.event_type === 'retimed' ? `${prevDur != null ? dur(prevDur) : '?'} → ${dur(e.duration_secs)}`
+        : `${placeText(e.from_zone, e.from_pos) || '—'} → ${placeText(e.to_zone, e.to_pos)}`,
+      reason: e.reason || '', actor: e.actor_label || '' });
+  }
+  // Conference order: the running order after the opening run of picks.
+  let base = 0; while (base + 1 < events.length && events[base + 1].event_type === 'entered') base++;
+  const baseline = events[0].event_type === 'entered' ? events[base].order_after || {} : { above: [], below: [] };
+  // At TX: on air, a reserve never used (or floated), or dropped.
+  const order = Array.isArray(n.order) ? n.order.map(String) : [];
+  const line = order.indexOf('marker-line');
+  const byId = Object.fromEntries((n.stories || []).map((s) => [s.id, s]));
+  for (const s of stories.values()) {
+    const i = order.indexOf(s.id);
+    s.final = i < 0 ? 'dropped' : (line > -1 && i > line) || byId[s.id]?.is_floated ? 'held_unused' : 'aired';
+  }
+  // Colour for the stories students acted on, in order of their first decision.
+  [...stories.values()].filter((s) => s.deliberate).sort((a, b) => a.firstDeliberate - b.firstDeliberate)
+    .forEach((s, i) => { s.colour = JOURNEY_COLOURS[i] || JOURNEY_GREY.deliberate; });
+  for (const s of stories.values()) if (!s.colour) s.colour = JOURNEY_GREY.knock;
+  const maxOf = (zone) => Math.max(0, ...events.map((e) => (e.order_after?.[zone] || []).length));
+  const all = [...stories.values()];
+  const count = (type) => events.filter((e) => e.event_type === type).length;
+  const lastChange = events.filter((e) => e.event_type !== 'entered').at(-1);
+  const summary = [`${count('entered')} from conference`, `${count('added')} added`, `${count('held')} held`, `${count('recalled')} recalled`,
+    `${count('dropped')} dropped`, `${all.filter((s) => s.final === 'aired').length} aired`,
+    `${all.filter((s) => s.final === 'held_unused').length} held, unused`,
+    lastChange ? `last editorial change ${shortTime(lastChange.created_at)}` : 'no changes after conference'].join(' · ');
+  return { t0, tx, stories: all, baseline, maxAbove: Math.max(1, maxOf('above')), maxBelow: maxOf('below'), dropRows, rows, summary };
+}
+
+// The step bump chart, as a standalone SVG string (the web report shows it
+// inline; the PDF hands it to pdfmake). Positions down, time across.
+function journeySvg(j) {
+  const W = 720, LW = 150, RW = 170, X0 = LW + 8, X1 = W - RW - 8, ROW = 17, TOP = 22;
+  const cut = (s, n = 20) => (s.length > n ? `${s.slice(0, n - 1)}…` : s);
+  const rowsAbove = j.maxAbove, rowsBelow = Math.max(1, j.maxBelow), rowsDrop = Math.max(1, j.dropRows);
+  const yAbove = TOP, yBelow = yAbove + rowsAbove * ROW + 14, yDrop = yBelow + rowsBelow * ROW + 14, yAxis = yDrop + rowsDrop * ROW + 6;
+  const H = yAxis + 52;
+  const y = (p) => (p.zone === 'above' ? yAbove : p.zone === 'below' ? yBelow : yDrop) + (p.pos - 0.5) * ROW;
+  const x = (t) => X0 + ((t - j.t0) / (j.tx - j.t0)) * (X1 - X0);
+  const out = [];
+  const text = (tx, ty, s, attrs = '') => out.push(`<text x="${tx.toFixed(1)}" y="${ty.toFixed(1)}" ${attrs}>${esc(s)}</text>`);
+  // Bands: running order, below the line (shaded), dropped.
+  out.push(`<rect x="${X0}" y="${yBelow - 7}" width="${X1 - X0}" height="${rowsBelow * ROW + 7}" fill="#f4f6f9"/>`);
+  out.push(`<rect x="${X0}" y="${yDrop - 7}" width="${X1 - X0}" height="${rowsDrop * ROW + 7}" fill="#fbf3f2"/>`);
+  out.push(`<line x1="${X0}" x2="${X1}" y1="${yBelow - 7}" y2="${yBelow - 7}" stroke="#b42318" stroke-width="1.5"/>`);
+  text(X0, yAbove - 8, 'RUNNING ORDER', 'font-size="8" font-weight="bold" fill="#667085"');
+  // Band names sit in the label column, clear of the lines.
+  text(LW - 2, yBelow - 4, 'BELOW THE LINE', 'font-size="8" font-weight="bold" fill="#b42318" text-anchor="end"');
+  text(LW - 2, yDrop + 3, 'DROPPED', 'font-size="8" font-weight="bold" fill="#667085" text-anchor="end"');
+  // Time ticks.
+  const span = (j.tx - j.t0) / 60000, step = [5, 10, 15, 30, 60, 120, 240, 480].find((m) => span / m <= 6) || 960;
+  const first = Math.ceil(j.t0 / (step * 60000)) * step * 60000;
+  for (let t = first; t < j.tx - (step * 60000) / 3; t += step * 60000) {
+    out.push(`<line x1="${x(t).toFixed(1)}" x2="${x(t).toFixed(1)}" y1="${yAbove - 4}" y2="${yAxis}" stroke="#eceff3" stroke-width="1"/>`);
+    if (x(t) > X0 + 30 && x(t) < X1 - 55) text(x(t), yAxis + 12, shortTime(new Date(t).toISOString()), 'font-size="9" fill="#667085" text-anchor="middle"');
+  }
+  out.push(`<line x1="${X0}" x2="${X1}" y1="${yAxis}" y2="${yAxis}" stroke="#c3c8d0" stroke-width="1"/>`);
+  text(X0, yAxis + 12, shortTime(new Date(j.t0).toISOString()), 'font-size="9" fill="#667085" text-anchor="start"');
+  text(X1, yAxis + 12, `TX ${shortTime(new Date(j.tx).toISOString())}`, 'font-size="9" font-weight="bold" fill="#1b1f27" text-anchor="end"');
+  // Lines: grey knock-ons first, coloured decisions on top. Steps, never diagonals.
+  const ordered = [...j.stories].sort((a, b) => (a.colour === JOURNEY_GREY.knock) - (b.colour === JOURNEY_GREY.knock)).reverse();
+  for (const s of ordered) {
+    if (!s.track.length) continue;
+    const pts = s.track;
+    let d = `M${x(pts[0].t).toFixed(1)} ${y(pts[0]).toFixed(1)}`;
+    for (let i = 1; i < pts.length; i++) {
+      d += ` H${x(pts[i].t).toFixed(1)}`;
+      if (pts[i - 1].zone === 'dropped') d += ` M${x(pts[i].t).toFixed(1)} ${y(pts[i - 1]).toFixed(1)}`;
+      d += ` V${y(pts[i]).toFixed(1)}`;
+    }
+    if (pts.at(-1).zone !== 'dropped') d += ` H${X1}`;
+    const coloured = s.colour !== JOURNEY_GREY.knock;
+    out.push(`<path d="${d}" fill="none" stroke="${s.colour}" stroke-width="${coloured ? 2 : 1.25}" stroke-linejoin="round"/>`);
+    const p0 = pts[0];
+    out.push(s.late
+      ? `<circle cx="${x(p0.t).toFixed(1)}" cy="${y(p0).toFixed(1)}" r="3.5" fill="#ffffff" stroke="${s.colour}" stroke-width="1.5"/>`
+      : `<circle cx="${x(p0.t).toFixed(1)}" cy="${y(p0).toFixed(1)}" r="2.5" fill="${s.colour}"/>`);
+    for (const dr of s.drops) {
+      const cx = x(dr.t), cy = yDrop + (dr.row - 0.5) * ROW;
+      out.push(`<path d="M${(cx - 4).toFixed(1)} ${(cy - 4).toFixed(1)} L${(cx + 4).toFixed(1)} ${(cy + 4).toFixed(1)} M${(cx - 4).toFixed(1)} ${(cy + 4).toFixed(1)} L${(cx + 4).toFixed(1)} ${(cy - 4).toFixed(1)}" stroke="${coloured ? s.colour : '#8a919c'}" stroke-width="2"/>`);
+      const label = `${cut(s.slug, 16)} · ${shortTime(new Date(dr.t).toISOString())}${dr.reason ? ` · ${cut(dr.reason, 34)}` : ''}`;
+      const right = cx < (X0 + X1) / 2;
+      text(cx + (right ? 8 : -8), cy + 3, label, `font-size="9" fill="#1b1f27" text-anchor="${right ? 'start' : 'end'}"`);
+    }
+  }
+  // Left: conference order. Right: TX order, then reserves never used.
+  const swatch = (sx, sy, s) => out.push(`<rect x="${sx}" y="${(sy - 4).toFixed(1)}" width="10" height="3" rx="1" fill="${s.colour}"/>`);
+  const byId = new Map(j.stories.map((s) => [s.id, s]));
+  for (const zone of ['above', 'below']) (j.baseline[zone] || []).forEach((id, i) => {
+    const s = byId.get(id); if (!s) return;
+    const yy = y({ zone, pos: i + 1 }) + 3;
+    text(LW - 14, yy, `${zone === 'above' ? `${i + 1}  ` : `R${i + 1}  `}${cut(s.slug)}`, 'font-size="9.5" fill="#1b1f27" text-anchor="end"');
+    swatch(LW - 10, yy, s);
+  });
+  text(LW - 2, TOP - 8, 'CONFERENCE', 'font-size="8" font-weight="bold" fill="#667085" text-anchor="end"');
+  text(X1 + 8, TOP - 8, 'AT TX', 'font-size="8" font-weight="bold" fill="#667085"');
+  for (const s of j.stories) {
+    const last = s.track.at(-1);
+    if (!last || last.zone === 'dropped') continue;
+    const yy = y(last) + 3;
+    swatch(X1 + 6, yy, s);
+    text(X1 + 20, yy, s.final === 'aired' ? `${last.zone === 'above' ? `${last.pos}  ` : ''}${cut(s.slug)}` : `${cut(s.slug, 16)} (unused)`,
+      `font-size="9.5" fill="${s.final === 'aired' ? '#1b1f27' : '#667085'}"`);
+  }
+  // Key.
+  const ky = yAxis + 34;
+  out.push(`<circle cx="${X0 + 4}" cy="${ky - 3}" r="2.5" fill="#1b1f27"/>`);
+  text(X0 + 12, ky, 'Entered at conference', 'font-size="9" fill="#667085"');
+  out.push(`<circle cx="${X0 + 132}" cy="${ky - 3}" r="3.5" fill="#ffffff" stroke="#1b1f27" stroke-width="1.5"/>`);
+  text(X0 + 140, ky, 'Added later', 'font-size="9" fill="#667085"');
+  out.push(`<path d="M${X0 + 214} ${ky - 7} l8 8 m-8 0 l8 -8" stroke="#1b1f27" stroke-width="2"/>`);
+  text(X0 + 228, ky, 'Dropped', 'font-size="9" fill="#667085"');
+  out.push(`<rect x="${X0 + 282}" y="${ky - 5}" width="14" height="3" rx="1" fill="${JOURNEY_COLOURS[0]}"/>`);
+  text(X0 + 300, ky, 'Moved by the desk', 'font-size="9" fill="#667085"');
+  out.push(`<rect x="${X0 + 400}" y="${ky - 5}" width="14" height="3" rx="1" fill="${JOURNEY_GREY.knock}"/>`);
+  text(X0 + 418, ky, 'Only shifted by other moves', 'font-size="9" fill="#667085"');
+  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${W} ${H}" width="${W}" height="${H}" font-family="Roboto, Helvetica, Arial, sans-serif" role="img" aria-label="Running order journey from conference to TX">${out.join('')}</svg>`;
+}
+
+function journeySection(n, generated) {
+  const j = journeyModel(n, generated);
+  if (!j) return '';
+  if (j.empty) return '<h3>Running order journey</h3><p class="sub">No running order history recorded.</p>';
+  const rows = j.rows.map((r) => `<tr><td class="num">${esc(r.time)}</td><td><strong>${esc(r.slug)}</strong></td><td>${esc(r.label)}</td>
+    <td>${esc(r.change)}</td><td>${esc(r.reason)}</td><td class="sub">${esc(r.actor)}</td></tr>`).join('');
+  return `<h3>Running order journey <span class="sub">${esc(j.summary)}</span></h3>
+    <div class="journey">${journeySvg(j)}</div>
+    <table><thead><tr><th class="num">Time</th><th>Story</th><th>Event</th><th>From → to</th><th>Reason</th><th>By</th></tr></thead><tbody>${rows}</tbody></table>`;
+}
+
+// Adds each newsroom's events (n.events) for the report. A database without
+// the event log still makes a report: the section says there's no history.
+async function addJourneys(data, rpcFn) {
+  try {
+    const j = (await rpcFn('rundown_journey', { p_newsroom_ids: data.map((n) => n.id) })) || {};
+    for (const n of data) if (n.id in j) n.events = j[n.id];
+  } catch (e) { console.warn('Running order history unavailable:', e?.message || e); }
+  return data;
+}
+
+function reportSection(n, withScripts, generated = new Date()) {
   const m = reportModel(n);
   const roRows = m.rows.map((r) => {
-    if (r.kind === 'eop') return `<tr class="eop"><td colspan="7">End of programme</td></tr>`;
+    if (r.kind === 'eop') return `<tr class="eop"><td colspan="7">Below the line: reserves</td></tr>`;
     if (r.kind === 'seg') return `<tr class="seg"><td colspan="7">${esc(r.label)}</td></tr>`;
     const s = r.s;
     return `<tr class="${r.dim ? 'dim' : ''}">
@@ -595,6 +782,7 @@ function reportSection(n, withScripts) {
     ${wires ? `<h3>Wire pitches <span class="sub">${m.wires.length}</span></h3><ul class="wires">${wires}</ul>` : ''}
     <h3>Running order <span class="sub">TRT ${dur(m.trt)}${m.target}</span></h3>
     ${roRows ? `<table><thead><tr><th class="num">#</th><th>Slug</th><th>Format</th><th>Reporter / presenter</th><th class="num">Dur</th><th>Checked</th><th>Cuez</th></tr></thead><tbody>${roRows}</tbody></table>` : '<p class="sub">No stories.</p>'}
+    ${journeySection(n, generated)}
     ${feedback ? `<h3>EP feedback</h3>${feedback}` : ''}
     ${scripts ? `<h3>Scripts</h3>${scripts}` : ''}
   </section>`;
@@ -646,6 +834,8 @@ function buildReport(data, withScripts, generated = new Date()) {
   .fb blockquote { margin: 6px 0 2px; color: var(--muted); font-style: italic; white-space: pre-wrap; }
   .fb blockquote::before { content: "“"; } .fb blockquote::after { content: "”"; }
   .fb p { margin: 0 0 8px; white-space: pre-wrap; }
+  .journey { margin: 4px 0 10px; overflow-x: auto; }
+  .journey svg { display: block; width: 100%; max-width: 720px; height: auto; }
   .script pre { white-space: pre-wrap; font: 14px/1.5 ui-monospace, SFMono-Regular, Menlo, monospace; background: var(--head); border: 1px solid var(--line); border-radius: 6px; padding: 10px 12px; margin: 0; }
   footer { margin-top: 40px; color: var(--muted); font-size: 12px; }
   @media (max-width: 640px) { table { font-size: 13px; } td, th { padding: 6px 5px; } }
@@ -654,7 +844,7 @@ function buildReport(data, withScripts, generated = new Date()) {
     .newsroom { break-before: page; border-top: 0; margin-top: 0; }
     .newsroom:first-of-type { break-before: auto; }
     nav { break-after: page; }
-    tr, .script, .fb, .pitch-detail { break-inside: avoid; }
+    tr, .script, .fb, .pitch-detail, .journey { break-inside: avoid; }
     tr.eop td, tr.seg td, th { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
   }
 </style></head>
@@ -662,7 +852,7 @@ function buildReport(data, withScripts, generated = new Date()) {
   <h1>${esc(title)}</h1>
   <p class="meta">Snapshot generated ${fullWhen(generated)}. Running orders may have changed since.</p>
   ${contents}
-  ${data.map((n) => reportSection(n, withScripts)).join('').replace(/<table>/g, '<div class="table-wrap"><table>').replace(/<\/table>/g, '</table></div>')}
+  ${data.map((n) => reportSection(n, withScripts, generated)).join('').replace(/<table>/g, '<div class="table-wrap"><table>').replace(/<\/table>/g, '</table></div>')}
   <footer>Generated by Moira:Desk</footer>
 </div></body></html>`;
 }

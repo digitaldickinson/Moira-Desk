@@ -628,6 +628,7 @@
             markNotSent:         async () => {},
             loadPitches:         async () => [],
             pitchAction:         async () => null,
+            setRundownReason:    async () => false,
             errorMessage:              (e) => e?.message || 'Unknown error',
         };
 
@@ -783,6 +784,13 @@
             // membership and who the producer is. Returns the function's result.
             pitchAction: async (fn, args) => {
                 const { data, error } = await supabase.rpc(fn, args);
+                if (error) throw error;
+                return data;
+            },
+
+            // The optional "Why?" after holding or dropping a story, for the report.
+            setRundownReason: async (storyId, reason) => {
+                const { data, error } = await supabase.rpc('set_rundown_reason', { p_story_id: storyId, p_reason: reason });
                 if (error) throw error;
                 return data;
             },
@@ -1006,13 +1014,16 @@
         // the true order (which may include others' concurrent changes).
         async function reorderStory(draggedId, targetId) {
             if (!canMutate()) return;
+            const wasBelow = isBelowTheLine(state.meta.order, draggedId);
             const o = state.meta.order.filter(id => id !== draggedId);
             const idx = targetId ? o.indexOf(targetId) : -1;
             o.splice(idx !== -1 ? idx : o.length, 0, draggedId);
             state.meta.order = o;
             render('main');
+            const moved = DB.moveStory(draggedId, targetId && targetId !== 'end-of-list' ? targetId : null);
+            if (!wasBelow && isBelowTheLine(o, draggedId) && state.storiesMap[draggedId]?.type !== 'segment') askWhy(draggedId, 'hold', moved);
             try {
-                const order = await DB.moveStory(draggedId, targetId && targetId !== 'end-of-list' ? targetId : null);
+                const order = await moved;
                 if (Array.isArray(order)) { state.meta.order = order; render('main'); }
             } catch (e) { showError('Reorder failed: ' + DB.errorMessage(e)); }
         }
@@ -1096,7 +1107,9 @@
             delete state.storiesMap[id];
             state.meta.order = state.meta.order.filter(i => i !== id);
             render('main');
-            try { await DB.deleteStory(id); }
+            const deleted = DB.deleteStory(id);
+            if (story.type !== 'segment') askWhy(id, 'drop', deleted);
+            try { await deleted; }
             catch (e) { showError('Could not delete story: ' + DB.errorMessage(e)); }
         }
 
@@ -1749,6 +1762,55 @@
             if (markerIdx > 0 && isSocialRoom() && isOncam(state.storiesMap[state.meta.order[markerIdx - 1]]?.format)) markerIdx--;
             if (markerIdx > -1) state.meta.order.splice(markerIdx, 0, id);
             else state.meta.order.push(id, 'marker-line');
+        }
+
+        const isBelowTheLine = (order, id) => {
+            const line = order.indexOf('marker-line');
+            return line > -1 && order.indexOf(id) > line;
+        };
+
+        // "Why?" after a story is held below the line or dropped: one optional
+        // line for the end-of-day report. It never blocks anything: Enter saves
+        // it, Esc or the cross skips it, and ignored it goes after 20 seconds.
+        // TV newsrooms only (social running orders aren't logged).
+        function askWhy(storyId, verb, done) {
+            if (state.localMode || isSocialRoom()) return;
+            closeWhy();
+            const slug = state.storiesMap[storyId]?.slug || state.ui.trash.find(t => t.id === storyId)?.story.slug || 'this story';
+            const box = document.createElement('form');
+            box.id = 'why-prompt';
+            box.className = 'fixed bottom-4 left-4 z-[9997] bg-white border border-slate-300 shadow-lg rounded-xl px-3 py-2 flex flex-wrap items-center gap-2 text-sm max-w-[calc(100vw-2rem)]';
+            box.innerHTML = `<label for="why-input" class="font-bold text-slate-700">Why ${verb} ${escapeHTML(slug)}?</label>
+                <input id="why-input" maxlength="200" autocomplete="off" spellcheck="true" lang="en-GB" placeholder="Optional, for the report" class="border border-slate-300 rounded-lg px-2 py-1 w-60 max-w-full outline-none focus:border-blue-500">
+                <button type="submit" class="text-xs font-bold text-blue-600 hover:text-blue-800 px-1">Save</button>
+                <button type="button" data-why-skip class="text-slate-400 hover:text-slate-700 px-1" title="Skip (Esc)" aria-label="Skip"><i class="fa-solid fa-xmark"></i></button>`;
+            const input = box.querySelector('input');
+            let timer = null;
+            const later = () => { clearTimeout(timer); timer = setTimeout(() => { if (!input.value.trim() && document.activeElement !== input) closeWhy(); else later(); }, 20000); };
+            const onKey = e => {
+                if (e.key !== 'Escape') return;
+                const a = document.activeElement;
+                // Esc belongs to an open dialog or another field first.
+                if (a === input || !a || a === document.body) { e.preventDefault(); e.stopPropagation(); closeWhy(); }
+            };
+            box.addEventListener('submit', async e => {
+                e.preventDefault();
+                const reason = input.value.trim();
+                closeWhy();
+                if (!reason) return;
+                try { await done; await DB.setRundownReason(storyId, reason); }
+                catch (err) { console.warn('Reason not saved:', err?.message || err); }
+            });
+            box.querySelector('[data-why-skip]').addEventListener('click', () => closeWhy());
+            input.addEventListener('input', later);
+            document.addEventListener('keydown', onKey, true);
+            box._cleanup = () => { clearTimeout(timer); document.removeEventListener('keydown', onKey, true); };
+            document.body.appendChild(box);
+            later();
+        }
+        function closeWhy() {
+            const box = document.getElementById('why-prompt');
+            if (box) { box._cleanup?.(); box.remove(); }
         }
 
         function escapeHTML(str) {
@@ -3012,8 +3074,8 @@
                 * { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
             </style></head><body>
                 <h1>${escapeHTML(title)}</h1>
-                <p class="meta" style="margin:0">Printed ${escapeHTML(printed)} · ${num} stor${num === 1 ? 'y' : 'ies'} · TRT ${formatDuration(trt)}. Stories below End of programme and floated stories are left out.</p>
-                ${num || blocks ? blocks : '<p>No stories above End of programme yet.</p>'}
+                <p class="meta" style="margin:0">Printed ${escapeHTML(printed)} · ${num} stor${num === 1 ? 'y' : 'ies'} · TRT ${formatDuration(trt)}. Reserves below the line and floated stories are left out.</p>
+                ${num || blocks ? blocks : '<p>No stories above the line yet.</p>'}
             </body></html>`;
         }
 
@@ -3058,7 +3120,9 @@
                 const followUp = isFollowPitch(p), waiting = followUp && followMissing(p).length > 0;
                 actions = (producer ? (waiting
                     ? `<span class="text-xs font-bold bg-red-100 text-red-800 border border-red-200 px-3 py-1.5 rounded-lg cursor-help" data-testid="follow-pending" title="A follow-up: it can be picked once the pencil's three questions are answered"><i class="fa-solid fa-hourglass-half mr-1"></i>Pending</span>`
-                    : `<button data-action="pick-pitch" data-id="${p.id}" ${busy} class="text-xs font-bold bg-emerald-600 hover:bg-emerald-700 text-white px-3 py-1.5 rounded-lg transition-colors" title="Add to the running order"><i class="fa-solid fa-check mr-1"></i>Pick</button>`)
+                    : `<button data-action="pick-pitch" data-id="${p.id}" ${busy} class="text-xs font-bold bg-emerald-600 hover:bg-emerald-700 text-white px-3 py-1.5 rounded-lg transition-colors" title="Add to the running order"><i class="fa-solid fa-check mr-1"></i>Pick</button>`
+                        + (isSocialRoom() ? '' : `
+                    <button data-action="pick-reserve" data-id="${p.id}" ${busy} class="text-xs font-bold bg-white hover:bg-emerald-50 text-emerald-700 border border-emerald-300 px-3 py-1.5 rounded-lg transition-colors" title="Add below the line, as a reserve"><i class="fa-solid fa-arrow-down mr-1"></i>Reserve</button>`))
                     + `
                     <button data-action="spike-pitch" data-id="${p.id}" ${busy} class="text-xs font-bold bg-slate-200 hover:bg-slate-300 text-slate-700 px-3 py-1.5 rounded-lg transition-colors"><i class="fa-solid fa-ban mr-1"></i>Spike</button>` : '')
                     + (mine ? `<button data-action="${followUp ? 'follow-answers' : 'edit-pitch'}" data-id="${p.id}" class="p-1.5 ${waiting ? 'text-red-600 hover:text-red-800' : 'text-slate-400 hover:text-blue-600'}" title="${followUp ? 'Answer the follow-up questions' : 'Edit pitch'}"><i class="fa-solid fa-pen text-xs"></i></button>
@@ -3161,10 +3225,11 @@
             const rows = order.map((id, idx) => {
                 if (id === 'marker-line') {
                     isBelowLine = true;
-                    return `<tr class="bg-red-50 border-y-4 border-red-200 shadow-inner" data-story-id="${id}" draggable="true">
-                        <td class="px-4 py-3 text-center text-red-400 cursor-grab active:cursor-grabbing w-10 bg-red-100 hover:text-red-500 transition-colors"><i class="fa-solid fa-grip-lines"></i></td>
-                        <td colspan="9" class="px-4 py-3"><span class="text-sm font-black tracking-widest uppercase text-red-900"><i class="fa-solid fa-arrow-down text-red-500 mr-2"></i> End of programme</span>
-                        <span class="ml-3 text-xs font-normal text-red-400 normal-case tracking-normal">Stories below the line aren't sent to Cuez</span></td>
+                    // The line stays put: students drag stories across it, so each crossing is one story's decision.
+                    return `<tr class="bg-red-50 border-y-4 border-red-200 shadow-inner" data-story-id="${id}" data-testid="below-the-line">
+                        <td class="px-4 py-3 text-center text-red-400 w-10 bg-red-100"><i class="fa-solid fa-arrow-down"></i></td>
+                        <td colspan="9" class="px-4 py-3"><span class="text-sm font-black tracking-widest uppercase text-red-900">Below the line: reserves</span>
+                        <span class="ml-3 text-xs font-normal text-red-400 normal-case tracking-normal">Not timed and not sent to Cuez. Drag stories across the line either way; the first reserve is the next best.</span></td>
                     </tr>`;
                 }
                 const story = state.storiesMap[id];
@@ -3235,7 +3300,7 @@
                         ${renderTargetControl(totalDuration)}
                         <button data-action="add-story" title="Add story (N)" class="bg-blue-600 hover:bg-blue-700 text-white px-5 py-2.5 rounded-lg font-medium transition-colors shadow-sm"><i class="fa-solid fa-plus mr-2"></i>Add Story</button>
                         <button data-action="add-segment" title="Add a segment divider (B)" class="bg-slate-700 hover:bg-slate-600 text-white px-5 py-2.5 rounded-lg font-medium transition-colors shadow-sm"><i class="fa-solid fa-scissors mr-2"></i>Add Segment</button>
-                        <button data-action="print-scripts" title="Print the scripts above End of programme, in running order" class="bg-white hover:bg-slate-50 text-slate-700 border border-slate-300 px-5 py-2.5 rounded-lg font-medium transition-colors shadow-sm"><i class="fa-solid fa-print mr-2"></i>Print scripts</button>
+                        <button data-action="print-scripts" title="Print the scripts above the line, in running order" class="bg-white hover:bg-slate-50 text-slate-700 border border-slate-300 px-5 py-2.5 rounded-lg font-medium transition-colors shadow-sm"><i class="fa-solid fa-print mr-2"></i>Print scripts</button>
                         ${renderCuezControls()}
                     </div>
                 </div>
@@ -3281,7 +3346,7 @@
             return order.map((id, idx) => {
                 if (id === 'marker-line') {
                     isBelowLine = true;
-                    return `<div class="bg-red-600 text-white text-xs font-black uppercase tracking-widest px-4 py-2 rounded-xl flex items-center gap-2"><i class="fa-solid fa-arrow-down"></i> End of programme</div>`;
+                    return `<div class="bg-red-600 text-white text-xs font-black uppercase tracking-widest px-4 py-2 rounded-xl flex items-center gap-2"><i class="fa-solid fa-arrow-down"></i> Below the line: reserves</div>`;
                 }
                 const story = state.storiesMap[id];
                 if (!story) return '';
@@ -3661,6 +3726,7 @@
                 if (action === 'save-pitch-edit')   { savePitchEdit(id); return true; }
                 if (action === 'delete-pitch')      { deletePitch(id); return true; }
                 if (action === 'pick-pitch')        { conferenceAction('pick_pitch', { p_pitch_id: id }); return true; }
+                if (action === 'pick-reserve')      { conferenceAction('pick_pitch_reserve', { p_pitch_id: id }); return true; }
                 if (action === 'follow-answers')    { editFollowAnswers(id); return true; }
                 if (action === 'unpick-pitch')      { unpickPitch(id); return true; }
                 if (action === 'spike-pitch')       { spikePitch(id); return true; }
@@ -3899,7 +3965,7 @@
                 const row = e.target.closest('[data-story-id]');
                 if (!row) return;
                 const dragId = row.getAttribute('data-story-id');
-                if (isLockedByOther(state.storiesMap[dragId])) { e.preventDefault(); return; }
+                if (dragId === 'marker-line' || dragId === 'end-of-list' || isLockedByOther(state.storiesMap[dragId])) { e.preventDefault(); return; }
                 state.ui.draggedStoryId = dragId;
                 e.dataTransfer.effectAllowed = 'move';
                 setTimeout(() => row.classList.add('opacity-30'), 0);

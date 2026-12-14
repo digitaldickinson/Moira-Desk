@@ -436,7 +436,7 @@ function renderReview() {
   const { trt } = bulletinStats(n);
   const shown = new Set();
   const items = (Array.isArray(n.order) ? n.order : []).map((id) => {
-    if (id === 'marker-line') { below = true; return '<div class="review-eop">End of programme</div>'; }
+    if (id === 'marker-line') { below = true; return '<div class="review-eop">Below the line: reserves</div>'; }
     const s = byId[id];
     if (!s) return '';
     if (s.type === 'segment') return `<div class="review-seg">${esc(s.slug)}${s.duration ? ` · ${dur(s.duration)}` : ''}</div>`;
@@ -592,7 +592,7 @@ function reportDialog(ids, scripts = state.reportScripts) {
 async function generateReport(ids, withScripts) {
   ids = ids.filter((id) => room(id));
   if (!ids.length) return;
-  const data = await rpc('tutor_conference', { p_newsroom_ids: ids, p_scripts: withScripts });
+  const data = await addJourneys(await rpc('tutor_conference', { p_newsroom_ids: ids, p_scripts: withScripts }), rpc);
   const html = buildReport(data, withScripts);
   const d = new Date(), pad = (x) => String(x).padStart(2, '0');
   const stamp = `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}-${pad(d.getHours())}${pad(d.getMinutes())}`; // local time

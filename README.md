@@ -40,7 +40,9 @@ The desk helps you keep track of the work:
 - **Editorial checks** show which stories need checking, are checked OK or need more work.
 - **Editing indicators** show who has a story open. One person edits a story at a time, while others work on different stories.
 - **Timing estimates** help you judge how long a script will take to read, including any timed clips.
-- **Floated stories** stay in the running order but are held out of the bulletin. Stories below **END OF PROGRAMME** are also held back from sending.
+- **Floated stories** stay in the running order but are held out of the bulletin.
+- **Below the line** are your reserves: stories kept in order, ready to come in, but not timed and not sent to Cuez. Drag a story across the line in either direction; the first reserve is your next best. The producer can also pick a pitch straight in as a reserve with **Reserve** in the conference.
+- **Why?** When you move a story below the line or delete it, a small box asks why. It's optional: type a line and press Enter, or press Esc or just carry on. Your answer appears in the newsday report.
 
 Save your changes before leaving a story. If a save fails, the editor keeps your text open and shows an error so you can retry.
 
@@ -48,9 +50,9 @@ Save your changes before leaving a story. If a save fails, the editor keeps your
 
 Choose **Prompter** at the top of the desk to open your newsroom’s scripts as an autocue in a new tab. It uses the same browser session, so join the newsroom on the desk first.
 
-The prompter follows the running order above **END OF PROGRAMME**, leaving out floated stories. Clip cues and production directions appear alongside the words to read; straps are hidden. Adjust the text size and scrolling speed, jump between stories, or use full screen and mirroring for autocue glass. Press **Space** to scroll or pause.
+The prompter follows the running order above the line, leaving out floated stories. Clip cues and production directions appear alongside the words to read; straps are hidden. Adjust the text size and scrolling speed, jump between stories, or use full screen and mirroring for autocue glass. Press **Space** to scroll or pause.
 
-On a phone, use the [mobile prompter](https://digitaldickinson.github.io/Moira-Desk/prompt_mob.html). Enter your newsroom code directly; there is no need to open the desk first. It shows the whole bulletin above **END OF PROGRAMME**, excluding floated stories, with touch controls for scrolling speed and text size. Script changes wait until you pause. Touching the script pauses automatic scrolling so you can swipe to find your place.
+On a phone, use the [mobile prompter](https://digitaldickinson.github.io/Moira-Desk/prompt_mob.html). Enter your newsroom code directly; there is no need to open the desk first. It shows the whole bulletin above the line, excluding floated stories, with touch controls for scrolling speed and text size. Script changes wait until you pause. Touching the script pauses automatic scrolling so you can swipe to find your place.
 
 Landscape uses a compact status bar and controls to leave more room for the script. Tap **⛶ Full screen** to enter browser full screen where supported, with only Start/Pause and **Show controls** left on screen. Where full screen is unavailable, the page offers to hide its own controls. On iPhone, use Safari’s **Share → Add to Home Screen**, leave **Open as Web App** on if shown, then launch the new icon to read without Safari’s toolbar and tabs. You may need to enter the newsroom code again in that app. **Show controls** returns to the normal layout and pauses scrolling.
 
@@ -62,7 +64,7 @@ Script updates wait until you pause, so live edits do not move the text mid-read
 
 Use **+ Clip**, **+ Strap** and **+ Direction** above the script to add clip details, on-screen names and production instructions. The **In Cuez** preview shows how the script will be broken into production blocks.
 
-Once a producer has claimed the role, they send the bulletin to Cuez. The desk sends unsent stories above **END OF PROGRAMME**, leaving out floated stories and section headings. Your tutor or editor chooses the Cuez destination.
+Once a producer has claimed the role, they send the bulletin to Cuez. The desk sends unsent stories above the line, leaving out floated stories and section headings. Your tutor or editor chooses the Cuez destination.
 
 **Treat sending as a handover.** Later edits, deletions and reordering in Moira:Desk do not automatically update Cuez. A **Changed** badge means a sent story has since been edited; **Unconfirmed** means its arrival has not been fully confirmed. Read the send message and check with your producer before resending or removing anything.
 
@@ -94,7 +96,7 @@ To call groups back or share a quick update, tick their newsrooms and choose **S
 
 After a session, choose **Review & feedback** on a newsroom’s card to read its running order and scripts from top to bottom and leave EP feedback, either on the bulletin as a whole or on a story. To quote part of a script, select the words before choosing **Add feedback**. It appears as “EP” feedback in the newsroom’s report, not on the student desk, so share the report with the group afterwards. Any tutor assigned to the newsroom can edit or delete any feedback.
 
-Choose **Report** on a card for one newsroom, or **Report…** in the bottom bar for every ticked newsroom. The report is a shareable page with each newsroom's source mix and pipeline (pitched, promoted, in the running order), the pitches, decisions and EP notes, every follow-up in full (outlet, headline, link, "Page claims" dates and the three answers word for word), the PA pitches with their links, the running order and EP feedback; tick **Include scripts** to add the scripts. Use it for a debrief or to keep a record of the session. Generate the report before starting a new conference, as earlier pitches leave the current board and report.
+Choose **Report** on a card for one newsroom, or **Report…** in the bottom bar for every ticked newsroom. The report is a shareable page with each newsroom's source mix and pipeline (pitched, promoted, in the running order), the pitches, decisions and EP notes, every follow-up in full (outlet, headline, link, "Page claims" dates and the three answers word for word), the PA pitches with their links, the running order, the running order's journey from conference to TX (a chart of every story's position over time, and each decision with its time, reason and newsroom role) and EP feedback; tick **Include scripts** to add the scripts. Use it for a debrief or to keep a record of the session. The journey treats the moment you generate the report as TX, so make the report straight after the bulletin goes out: stories above the line then count as aired, reserves and floated stories as held but unused. Generate the report before starting a new conference, as earlier pitches leave the current board and report.
 
 To hand newsrooms to a new group, tick them and choose **Reset…**. This starts a new conference, frees the producer role, deletes every story and script, removes all members and clears the EP alert. A social newsroom goes back to just its intro and outro. The name, type (TV or social), join codes, tutors and Cuez target stay, so old members could rejoin with the same code. Choose **Make a report first** in the dialog if you want a record, as a reset can't be undone.
 
