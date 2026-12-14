@@ -741,7 +741,7 @@ async function addJourneys(data, rpcFn) {
 function reportSection(n, withScripts, generated = new Date()) {
   const m = reportModel(n);
   const roRows = m.rows.map((r) => {
-    if (r.kind === 'eop') return `<tr class="eop"><td colspan="7">Below the line: reserves</td></tr>`;
+    if (r.kind === 'eop') return `<tr class="eop"><td colspan="7">Below the line</td></tr>`;
     if (r.kind === 'seg') return `<tr class="seg"><td colspan="7">${esc(r.label)}</td></tr>`;
     const s = r.s;
     return `<tr class="${r.dim ? 'dim' : ''}">
