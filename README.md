@@ -1,5 +1,8 @@
 # Moira:Desk
 
+> **Internal MMU version.** This is the Cuez-integrated Moira, maintained with
+> bug fixes only. Product development has moved to https://github.com/moiranews.
+
 **From the first story pitch to a bulletin ready for production.**
 
 Moira:Desk is a shared editorial workspace for student newsrooms. It brings the news conference, script writing, editorial checks and running order together, so your team can see what is being proposed, what has been picked and what still needs work.
