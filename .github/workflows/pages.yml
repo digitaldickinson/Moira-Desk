@@ -12,16 +12,16 @@ concurrency:
   group: github-pages
   cancel-in-progress: false
 
+# Two jobs, as in GitHub's own Pages template. In one job, Deploy can look for the uploaded files
+# before GitHub has registered them ("No artifacts named github-pages"). A separate job starts only
+# after the upload's job has finished, and if Deploy still fails, "Re-run failed jobs" repeats only
+# the deploy.
 jobs:
-  deploy:
+  build:
     runs-on: ubuntu-latest
     permissions:
       contents: read
-      pages: write
-      id-token: write
-    environment:
-      name: github-pages
-      url: ${{ steps.deployment.outputs.page_url }}
+      pages: read            # configure-pages reads the site settings
     steps:
       - name: Check out source
         uses: actions/checkout@v6
@@ -30,6 +30,7 @@ jobs:
           mkdir -p _site
           cp index.html _site/index.html
           cp tutor.html _site/tutor.html
+          cp desk-shared.js _site/desk-shared.js
           cp prompt.html _site/prompt.html
           cp prompt_mob.html _site/prompt_mob.html
           cp prompt_mob.webmanifest _site/prompt_mob.webmanifest
@@ -37,11 +38,22 @@ jobs:
           cp media/prompter-icon-*.png _site/media/
           touch _site/.nojekyll
       - name: Configure Pages
-        uses: actions/configure-pages@v5
+        uses: actions/configure-pages@v6
       - name: Upload public files only
-        uses: actions/upload-pages-artifact@v4
+        uses: actions/upload-pages-artifact@v5
         with:
           path: _site
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
       - name: Deploy
         id: deployment
-        uses: actions/deploy-pages@v4
+        uses: actions/deploy-pages@v5
