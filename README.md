@@ -1,7 +1,7 @@
 # Moira:Desk
 
 > **Internal MMU version.** This is the Cuez-integrated Moira, maintained with
-> bug fixes only. Product development has moved to https://github.com/moiranews.
+> bug fixes only. Product development has moved to https://github.com/Moiranewsroom.
 
 **From the first story pitch to a bulletin ready for production.**
 
